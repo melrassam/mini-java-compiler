@@ -16,6 +16,7 @@ class Scope:
   kind: str
   parent: "Scope | None" = None
   symbols: list[SemanticSymbol] = field(default_factory=list)
+  children: list["Scope"] = field(default_factory=list)
 
   def find(self, name, *kinds):
     return [
@@ -54,3 +55,16 @@ class SemanticSymbolTable:
         return matches[0]
       scope = scope.parent
     return None
+
+  def enter_existing_scope(self, scope):
+      self.current_scope = scope
+
+  def lookup_all(self, name, *kinds):
+    scope = self.current_scope
+
+    while scope is not None:
+      matches = scope.find(name, *kinds)
+      if matches:
+          return matches
+      scope = scope.parent
+    return []

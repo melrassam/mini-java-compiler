@@ -5,6 +5,7 @@ from src.LexicalAnalyzer import LexicalAnalyzer
 from src.SymbolTable import SymbolTable
 from src.Token import Token
 from src.SyntaxAnalyzer import SyntaxAnalyzer
+from src.SemanticAnalyzer import SemanticAnalyzer
 
 
 def print_tokens(tokens: list[Token]):
@@ -35,6 +36,7 @@ if __name__ == "__main__":
   root = Path(__file__).resolve().parent
   source = sys.argv[1] if len(sys.argv) > 1 else str(root / "data/main.mjava")
 
+  # lexical analysis
   lexer = LexicalAnalyzer(source)
   tokens = lexer.tokenize(str(root / "data/tokens.json"))
 
@@ -49,6 +51,7 @@ if __name__ == "__main__":
     print("\nLEXICAL ERRORS:")
     print_errors(lexer.errors)
 
+  # syntax analysis
   parser = SyntaxAnalyzer(tokens)
   tree = parser.parse()
 
@@ -59,6 +62,9 @@ if __name__ == "__main__":
   if not lexer.errors and not parser.errors:
     print("\nSyntax Analysis Successful.")
     print("\nPARSE TREE:")
-    tree.print_tree()
+    # tree.print_tree()
+
+    analyzer = SemanticAnalyzer(tree)
+    analyzer.analyze()
   else:
     print("\nSyntax Analysis Failed.")

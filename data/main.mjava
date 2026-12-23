@@ -1,6 +1,6 @@
 class Student {
   public static int age = 20;
-  float grade = 85.5;
+  String grade = 85.5;
   char initial = 'A';
   String name = "Ali";
   boolean active = true;
