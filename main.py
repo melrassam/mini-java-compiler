@@ -61,9 +61,6 @@ if __name__ == "__main__":
 
   if not lexer.errors and not parser.errors:
     print("\nSyntax Analysis Successful.")
-    print("\nPARSE TREE:")
-    # tree.print_tree()
-
     analyzer = SemanticAnalyzer(tree)
     analyzer.analyze()
   else:

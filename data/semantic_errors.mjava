@@ -1,0 +1,59 @@
+class Student {
+  int duplicate;
+  float duplicate;
+  int forward = later;
+  int later = 1;
+  String field = 85.5;
+
+  public static void main() {
+    int age = "Ali";
+    float grade = 85;
+    age = grade;
+    age = "Ali";
+    unknown = 5;
+    useBefore = 1;
+    int useBefore;
+
+    int repeated = 1;
+    int repeated = 2;
+    { int repeated = 3; }
+
+    { int hidden = 1; }
+    age = hidden;
+
+    boolean invalidArithmetic = true + 1;
+    boolean invalidComparison = age == "Ali";
+    boolean invalidLogical = age && true;
+    boolean invalidUnary = !age;
+    int invalidBitwise = ~grade;
+
+    if (age) { age = age + 1; }
+    while (age) { age = age + 1; }
+    for (int i = 0; i < 3; i = i + 1) { }
+    age = i;
+    for (age = "Ali"; age; age = "Ali") { }
+
+    int[] marks;
+    age = marks[1.5];
+    age = age[0];
+
+    age = missing();
+    age = Student.missing();
+    age = Unknown.add(1, 2);
+    age = add(1);
+    age = add("Ali", 2);
+
+    return 1;
+  }
+
+  int add(int a, int b) { return a + b; }
+  float add(int a, int b) { return 1.0; }
+  int badParameter(int x, int x) { return x; }
+  int localParameter(int x) { { int x = 3; } return x; }
+  int badReturn() { return "Ali"; }
+  int emptyReturn() { return; }
+  int missingReturn(boolean flag) { if (flag) return 1; }
+}
+
+class Student {
+}

@@ -29,6 +29,8 @@ class SemanticAnalyzer:
 
     self.scope_counter = 0
     self.has_main = False
+    self.method_locals = {}
+    self.initializing_field = None
 
   # --------------------------------------------------
   # General Helpers
@@ -134,6 +136,18 @@ class SemanticAnalyzer:
     name = token.text
     scope = self.symbol_table.current_scope
 
+    # Local variables and parameters may shadow fields, but not another
+    # local variable or parameter in the same method.
+    if self.is_local_kind(kind) and name in self.method_locals:
+      old = self.method_locals[name]
+      self.report_error(
+        node,
+        f"'{name}' is already declared in this method "
+        f"(first declared at line {old.line})."
+      )
+      node.data_type = self.ERROR
+      return None
+
     existing = scope.find(name)
 
     for old in existing:
@@ -183,6 +197,9 @@ class SemanticAnalyzer:
     )
 
     self.symbol_table.add(symbol)
+
+    if self.is_local_kind(kind):
+      self.method_locals[name] = symbol
 
     node.data_type = data_type
     node.symbol = symbol
@@ -251,7 +268,7 @@ class SemanticAnalyzer:
   def register_class_members(self, class_node):
     class_name = class_node.children[1].token.text
 
-    if class_name not in self.class_scopes:
+    if class_node.children[1].symbol is None:
       return
 
     self.symbol_table.enter_existing_scope(
@@ -358,7 +375,7 @@ class SemanticAnalyzer:
   def analyze_class(self, node):
     class_name = node.children[1].token.text
 
-    if class_name not in self.class_scopes:
+    if node.children[1].symbol is None:
       return
 
     self.current_class = class_name
@@ -393,9 +410,11 @@ class SemanticAnalyzer:
 
       expression = var_decl.children[3]
 
-      actual_type = self.analyze_expression(
-        expression
-      )
+      # Fields are registered before method bodies. In a field
+      # initializer, reject references to fields declared later.
+      self.initializing_field = var_decl.children[1].symbol
+      actual_type = self.analyze_expression(expression)
+      self.initializing_field = None
 
       if not self.is_compatible(declared_type, actual_type):
         self.report_error(
@@ -416,9 +435,10 @@ class SemanticAnalyzer:
       return
 
     self.current_method = method_symbol
+    self.method_locals = {}
 
-    method_scope = self.symbol_table.enter_scope(
-      f"{method_symbol.name}@{method_symbol.line}",
+    self.symbol_table.enter_scope(
+      f"{method_symbol.name}@{method_symbol.line}:{method_symbol.column}",
       "method"
     )
 
@@ -435,11 +455,8 @@ class SemanticAnalyzer:
 
     body = node.children[6]
 
-    # The method body shares the method scope.
-    self.analyze_block(
-      body,
-      create_scope=False
-    )
+    # The method scope contains parameters; its body has a block scope.
+    self.analyze_block(body)
 
     if (
       method_symbol.data_type != "void"
@@ -455,6 +472,7 @@ class SemanticAnalyzer:
 
     self.symbol_table.exit_scope()
     self.current_method = None
+    self.method_locals = {}
 
   # --------------------------------------------------
   # Blocks and Statements
@@ -478,7 +496,7 @@ class SemanticAnalyzer:
       self.symbol_table.exit_scope()
 
   def analyze_statement(self, node):
-    if node.name == "Statement":
+    if node.name in ("Statement", "ForInit", "ForUpdate"):
       for child in node.children:
         if child.name == "SEMICOLON":
           continue
@@ -645,6 +663,7 @@ class SemanticAnalyzer:
 
     if expected == "void":
       if has_expression:
+        self.analyze_expression(node.children[1])
         self.report_error(
           node,
           "Void method cannot return a value."
@@ -714,151 +733,150 @@ class SemanticAnalyzer:
       "field"
     )
 
+    # Analyze the index even when the base identifier is invalid.
+    index_type = None
+    if len(node.children) > 1:
+      index_type = self.analyze_expression(node.children[2])
+
     if symbol is None:
       self.report_error(
         name_node,
         f"Undeclared variable '{name}'."
       )
-
+      name_node.data_type = self.ERROR
       node.data_type = self.ERROR
       return self.ERROR
 
     name_node.symbol = symbol
     name_node.data_type = symbol.data_type
-
+    node.symbol = symbol
     data_type = symbol.data_type
 
-    # Array access: variable[index]
-    if len(node.children) > 1:
-      if not data_type.endswith("[]"):
-        self.report_error(
-          node,
-          f"Variable '{name}' is not an array."
-        )
+    if (
+      self.initializing_field is not None
+      and symbol.kind == "field"
+      and symbol.scope == self.initializing_field.scope
+      and (symbol.line, symbol.column) >
+          (self.initializing_field.line, self.initializing_field.column)
+    ):
+      self.report_error(name_node, f"Field '{name}' is used before its declaration.")
+      node.data_type = self.ERROR
+      return self.ERROR
 
+    if index_type is not None:
+      if not data_type.endswith("[]"):
+        self.report_error(name_node, f"Variable '{name}' is not an array.")
         node.data_type = self.ERROR
         return self.ERROR
 
-      index_expression = node.children[2]
+      if index_type == self.ERROR:
+        node.data_type = self.ERROR
+        return self.ERROR
 
-      index_type = self.analyze_expression(
-        index_expression
-      )
-
-      if index_type not in ("int", self.ERROR):
+      if index_type != "int":
         self.report_error(
-          index_expression,
-          f"Array index must be 'int', "
-          f"found '{index_type}'."
+          node.children[2],
+          f"Array index must be 'int', found '{index_type}'."
         )
-
         node.data_type = self.ERROR
         return self.ERROR
 
       data_type = data_type[:-2]
 
     node.data_type = data_type
-    node.symbol = symbol
-
     return data_type
 
   # --------------------------------------------------
   # Method Calls
   # --------------------------------------------------
   def analyze_method_call(self, node):
-    # MethodCall:
-    # ID (. ID)* ( ArgList )
-
-    name_nodes = [
-      child
-      for child in node.children
-      if child.name == "ID"
-    ]
-
-    if not name_nodes:
-      return self.ERROR
-
+    # MethodCall: ID (DOT ID)* LPAR ArgList RPAR
+    name_nodes = [child for child in node.children if child.name == "ID"]
     method_name_node = name_nodes[-1]
     method_name = method_name_node.token.text
 
-    # We currently support calls to methods
-    # declared in the current class.
-    if len(name_nodes) > 1:
-      self.report_error(
-        node,
-        "Qualified method calls are not supported "
-        "by the current Mini Java type system."
-      )
+    arg_list = next(child for child in node.children if child.name == "ArgList")
+    arguments = [
+      self.analyze_expression(child)
+      for child in arg_list.children
+      if child.name == "Expression"
+    ]
 
-      node.data_type = self.ERROR
+    node.data_type = self.ERROR
+    method_name_node.data_type = self.ERROR
+
+    # The grammar has no object or package types. A qualified call can
+    # name a declared class, e.g. Student.add(1, 2).
+    if len(name_nodes) == 1:
+      methods = self.symbol_table.lookup_all(method_name, "method")
+    elif len(name_nodes) == 2:
+      class_node = name_nodes[0]
+      class_name = class_node.token.text
+      class_scope = self.class_scopes.get(class_name)
+
+      if class_scope is None:
+        self.report_error(class_node, f"Undeclared class '{class_name}'.")
+        class_node.data_type = self.ERROR
+        return self.ERROR
+
+      class_symbol = self.symbol_table.global_scope.find(class_name, "class")[0]
+      class_node.symbol = class_symbol
+      class_node.data_type = class_symbol.data_type
+      methods = class_scope.find(method_name, "method")
+    else:
+      self.report_error(node, "A qualified method call must use ClassName.method.")
       return self.ERROR
-
-    arg_list = next(
-      (
-        child for child in node.children
-        if child.name == "ArgList"
-      ),
-      None
-    )
-
-    arguments = []
-
-    if arg_list is not None:
-      for child in arg_list.children:
-        arguments.append(
-          self.analyze_expression(child)
-        )
-
-    methods = self.symbol_table.lookup_all(
-      method_name,
-      "method"
-    )
 
     if not methods:
-      self.report_error(
-        method_name_node,
-        f"Undeclared method '{method_name}'."
-      )
-
-      node.data_type = self.ERROR
+      self.report_error(method_name_node, f"Undeclared method '{method_name}'.")
       return self.ERROR
 
-    # Find an overload with matching argument types.
+    # Avoid extra type mismatch errors if an argument is already invalid.
+    if self.ERROR in arguments:
+      return self.ERROR
+
+    compatible_methods = []
+
     for method in methods:
       if len(method.parameter_types) != len(arguments):
         continue
 
       if all(
         self.is_compatible(expected, actual)
-        for expected, actual in zip(
-          method.parameter_types,
-          arguments
-        )
+        for expected, actual in zip(method.parameter_types, arguments)
       ):
+        # Prefer the exact signature; otherwise use the fewest widenings.
+        widenings = sum(
+          expected != actual
+          for expected, actual in zip(method.parameter_types, arguments)
+        )
+        compatible_methods.append((widenings, method))
 
-        method_name_node.symbol = method
-        method_name_node.data_type = method.data_type
+    if not compatible_methods:
+      expected_signatures = [str(method.parameter_types) for method in methods]
+      self.report_error(
+        method_name_node,
+        f"No matching overload for method '{method_name}'. "
+        f"Found argument types {tuple(arguments)}; "
+        f"available signatures: {', '.join(expected_signatures)}."
+      )
+      return self.ERROR
 
-        node.symbol = method
-        node.data_type = method.data_type
-
-        return method.data_type
-
-    expected_signatures = [
-      str(method.parameter_types)
-      for method in methods
+    best_score = min(score for score, _ in compatible_methods)
+    best_methods = [
+      method for score, method in compatible_methods if score == best_score
     ]
 
-    self.report_error(
-      node,
-      f"No matching overload for method "
-      f"'{method_name}'. Found argument types "
-      f"{tuple(arguments)}; available signatures: "
-      f"{', '.join(expected_signatures)}."
-    )
+    if len(best_methods) != 1:
+      self.report_error(method_name_node, f"Ambiguous call to method '{method_name}'.")
+      return self.ERROR
 
-    node.data_type = self.ERROR
-    return self.ERROR
+    method = best_methods[0]
+    method_name_node.symbol = method
+    method_name_node.data_type = method.data_type
+    node.symbol = method
+    node.data_type = method.data_type
+    return method.data_type
 
   # --------------------------------------------------
   # Expression Analysis
@@ -868,7 +886,8 @@ class SemanticAnalyzer:
       return self.ERROR
 
     if node.name == "Expression":
-      return self.analyze_expression(node.children[0])
+      node.data_type = self.analyze_expression(node.children[0])
+      return node.data_type
 
     if node.name in (
       "LogicalOr",
@@ -958,6 +977,8 @@ class SemanticAnalyzer:
   # Unary Operators
   # --------------------------------------------------
   def analyze_unary(self, node):
+    node.data_type = self.ERROR
+
     if len(node.children) == 1:
       data_type = self.analyze_expression(
         node.children[0]
@@ -1038,7 +1059,7 @@ class SemanticAnalyzer:
       )
 
       result_type = self.apply_binary_operator(
-        node,
+        operator_node,
         operator,
         result_type,
         right_type
@@ -1091,36 +1112,14 @@ class SemanticAnalyzer:
 
       return "boolean"
 
-    # Equality.
-    if operator in ("==", "!="):
-      compatible = (
-        left == right
-        or (
-          self.is_numeric(left)
-          and self.is_numeric(right)
-        )
-      )
-
-      if not compatible:
-        self.report_error(
-          node,
-          f"Cannot compare '{left}' and "
-          f"'{right}' using '{operator}'."
-        )
-        return self.ERROR
-
-      return "boolean"
-
-    # Relational comparisons.
-    if operator in ("<", ">", "<=", ">="):
-      if not (
-        self.is_numeric(left)
-        and self.is_numeric(right)
+    # Mini Java requires compatible operands for all LOGOP comparisons.
+    if operator in ("==", "!=", "<", ">", "<=", ">="):
+      if "void" in (left, right) or not (
+        self.is_compatible(left, right) or self.is_compatible(right, left)
       ):
         self.report_error(
           node,
-          f"Comparison operator '{operator}' "
-          f"requires numeric operands."
+          f"Cannot compare '{left}' and '{right}' using '{operator}'."
         )
         return self.ERROR
 
@@ -1194,7 +1193,7 @@ class SemanticAnalyzer:
 
     self.print_symbol_table()
 
-    # print("\n========== ANNOTATED PARSE TREE ==========")
-    # self.tree.print_tree()
+    print("\n========== ANNOTATED PARSE TREE ==========")
+    self.tree.print_tree()
 
     return True
