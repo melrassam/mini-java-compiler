@@ -1,11 +1,52 @@
-class Main()
-{
-  public static void main()
-  {
-    // my first program
-    System.out.1println("Hello, from MiniJava\n");
-    /*
-      multi-line
-    */
+class Student {
+  public static int age = 20;
+  float grade = 85.5;
+  char initial = 'A';
+  String name = "Ali";
+  boolean active = true;
+  int[] marks;
+
+  public static void main() {
+    int total = 2 + 3 * 4;
+    int count = 0;
+    boolean passed = total >= 10 && active;
+
+    marks[0] = total;
+    total = marks[0];
+
+    if (passed) {
+      total = total + 1;
+    } else {
+      total = total - 1;
+    }
+
+    while (count < 2) {
+      count = count + 1;
+    }
+
+    for (int i = 0; i < 3; i = i + 1) {
+      total = Student.add(total, i);
+    }
+
+    if (active)
+      if (passed)
+        total = add(total, 1);
+      else
+        total = 0;
+
+    total = -total + (5 * 2);
+    total = ~total & 3 | 4 ^ 1;
+    return;
   }
+
+  public static int add(int a, int b) {
+    return a + b;
+  }
+
+  public static int first(int[] values) {
+    return values[0];
+  }
+}
+
+class Empty {
 }

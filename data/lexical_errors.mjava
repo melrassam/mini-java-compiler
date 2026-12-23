@@ -1,0 +1,7 @@
+class Student {
+  public static void main() {
+    int age = 20 @ 5;
+    int 1name = 3;
+    int valid = 3;
+  }
+}
